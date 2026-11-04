@@ -471,12 +471,14 @@ function M.route(connection, event)
     created = event.created,
     data = event.data,
   })
-  local forwarded = { event = { type = event.type, properties = event.data } }
-  if event.type:match('^rpc%.') then
-    -- Only scalar identity crosses the autocmd boundary; Connection owns cyclic observations.
-    forwarded.connection_id = tostring(connection)
-    forwarded.location = event.location
-  end
+  -- Only scalar identity crosses the autocmd boundary; Connection owns cyclic observations.
+  local forwarded = {
+    event = { type = event.type, properties = event.data },
+    created = event.created,
+    connection_id = tostring(connection),
+    stream_id = tostring(connection._observation_stream),
+    location = event.location,
+  }
   vim.api.nvim_exec_autocmds('User', {
     pattern = 'OpencodeEvent:' .. event.type,
     data = forwarded,

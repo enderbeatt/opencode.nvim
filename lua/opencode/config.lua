@@ -237,6 +237,7 @@ M.defaults = {
     display_model = true,
     display_context_size = true,
     display_cost = true,
+    display_tps = true,
     hide_single_tab = true,
     notify_on_background_prompt = true,
     window_highlight = 'Normal:OpencodeBackground,FloatBorder:OpencodeBorder',

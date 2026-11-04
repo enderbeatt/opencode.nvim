@@ -15,6 +15,7 @@ local protocol_connection = require('opencode.protocols.connection')
 ---@field credential? {username: string, password?: string} Credential owned by this connection
 ---@field operations? OpencodeV1Operations|OpencodeV2Operations Protocol operations selected when the connection becomes ready
 ---@field observations table<string, OpencodeObservation?> Observations owned by this connection
+---@field _observation_stream? {buffer: string, data: string[], runtime: OpencodeObservationRuntime, handle?: table} Current shared event-stream owner; replaced on recovery
 ---@field shutdown_promise Promise<boolean>
 ---@field private _ready boolean
 ---@field private _shutdown_requested boolean

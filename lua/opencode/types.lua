@@ -271,6 +271,7 @@
 ---@field display_model boolean
 ---@field display_context_size boolean
 ---@field display_cost boolean
+---@field display_tps boolean # Live estimated and session-average tokens per second (V2)
 ---@field hide_single_tab boolean
 ---@field notify_on_background_prompt boolean
 ---@field window_highlight string

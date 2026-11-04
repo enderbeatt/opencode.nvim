@@ -1,6 +1,8 @@
 local config = require('opencode.config')
 local util = require('opencode.util')
 local winbar = require('opencode.ui.winbar')
+local throughput = require('opencode.services.throughput')
+local Timer = require('opencode.ui.timer')
 
 local M = {}
 
@@ -13,6 +15,14 @@ local LABELS = {
 
 local render_scheduled = false
 local model_catalog_requested_for = nil
+---@type Timer?
+local metrics_timer
+
+---@param rate number?
+---@return string
+local function format_rate(rate)
+  return rate and string.format('%.0f', rate) or '—'
+end
 
 local function get_model_info()
   if not state.current_model then
@@ -43,6 +53,14 @@ end
 
 local function format_token_info()
   local parts = {}
+
+  if config.ui.display_tps and state.active_session then
+    local metrics = throughput.get(state.active_session.id)
+    if metrics then
+      table.insert(parts, metrics.live and ('~' .. format_rate(metrics.live) .. ' tok/s') or 'TPS —')
+      table.insert(parts, 'AVG ' .. format_rate(metrics.average))
+    end
+  end
 
   if state.current_model then
     if config.ui.display_context_size then
@@ -159,6 +177,13 @@ local function on_change(_, _, _)
 end
 
 function M.setup()
+  if metrics_timer then
+    metrics_timer:stop()
+  end
+  if config.ui.display_tps then
+    metrics_timer = Timer.new({ interval = 1000, on_tick = M.render })
+    metrics_timer:start()
+  end
   state.store.subscribe('current_mode', on_change)
   state.store.subscribe('current_model', on_change)
   state.store.subscribe('active_session', on_change)
@@ -172,6 +197,10 @@ function M.setup()
 end
 
 function M.close()
+  if metrics_timer then
+    metrics_timer:stop()
+    metrics_timer = nil
+  end
   state.store.unsubscribe('current_mode', on_change)
   state.store.unsubscribe('current_model', on_change)
   state.store.unsubscribe('active_session', on_change)
