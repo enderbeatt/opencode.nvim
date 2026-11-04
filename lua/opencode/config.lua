@@ -13,6 +13,7 @@ M.defaults = {
   opencode_executable = 'opencode',
   lock_session_to_directory = false,
   program_status = { enabled = true, tmux = false },
+  context_breakdown = { enabled = false },
   server = {
     url = nil,
     port = nil,

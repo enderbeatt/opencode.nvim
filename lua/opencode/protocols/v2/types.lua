@@ -298,6 +298,7 @@
 ---@field created number
 ---@field data table Native payload; route validates envelope once, handlers validate variants
 ---@field id? string
+---@field location? OpencodeLocation Public RPC events carry their owning location
 
 ---@alias OpencodeV2EventHandler fun(observation: OpencodeV2Observation, event: OpencodeV2Event, data: table): false|'terminal'|nil
 

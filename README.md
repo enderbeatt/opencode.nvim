@@ -34,6 +34,8 @@ without leaving the editor.
   [visual selections](docs/context.md#add-a-selection),
   [`@` file mentions](docs/context.md#mention-files-and-agents), diagnostics,
   and [clipboard images](docs/context.md#attach-an-image).
+- [Context breakdown](docs/context-breakdown.md): optional V2 input estimates,
+  inline block counts, hidden-context previews, and independent subagent contexts.
 - [Multiple sessions](docs/usage.md#sessions-and-panel-tabs), each in its own
   panel tab, plus a session picker and
   [timeline](docs/usage.md#timeline-and-session-tree) with undo and fork.

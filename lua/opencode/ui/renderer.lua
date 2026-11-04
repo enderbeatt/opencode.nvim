@@ -392,7 +392,17 @@ local function get_child_parts(ctx, session_id)
   for _, entry in ipairs(ordered_entries(observation)) do
     for _, content in ipairs(entry.content or {}) do
       if content.kind == 'tool' then
-        parts[#parts + 1] = content
+        if config.context_breakdown.enabled and state.opencode_server and state.opencode_server.protocol == 'v2' then
+          parts[#parts + 1] = vim.tbl_extend('force', {}, content, {
+            context_token_label = require('opencode.services.context_breakdown').block_label(
+              session_id,
+              entry.id,
+              'tool:' .. content.call_id
+            ),
+          })
+        else
+          parts[#parts + 1] = content
+        end
       end
     end
   end

@@ -71,7 +71,14 @@ function M.format(output, part, context, tool_formatters)
       for _, item in ipairs(child_parts) do
         if item.kind == 'tool' then
           local status = item.state or 'pending'
-          output:add_line(' ' .. M.tool_action_line(item, status, utils, tool_formatters))
+          local line = output:add_line(' ' .. M.tool_action_line(item, status, utils, tool_formatters))
+          if item.context_token_label then
+            output:add_extmark(line - 1, {
+              start_col = 0,
+              virt_text = { { '  ' .. item.context_token_label, 'Comment' } },
+              virt_text_pos = 'eol',
+            })
+          end
         end
       end
 

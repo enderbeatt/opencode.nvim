@@ -81,6 +81,7 @@ function M.setup(opts)
   require('opencode.ui.program_status').setup()
   require('opencode.context').setup()
   require('opencode.ui.context_bar').setup()
+  require('opencode.ui.context_breakdown').setup()
 end
 
 return M

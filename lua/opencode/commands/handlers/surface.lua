@@ -125,7 +125,13 @@ M.actions.skills = Promise.async(function()
   skill_picker.pick():await()
 end)
 
+M.actions.context_breakdown = require('opencode.ui.context_breakdown').open
+
 M.command_defs = {
+  context_breakdown = {
+    desc = 'Inspect captured context contributions and subagent contexts',
+    execute = M.actions.context_breakdown,
+  },
   help = {
     desc = 'Show this help message',
     execute = M.actions.help,

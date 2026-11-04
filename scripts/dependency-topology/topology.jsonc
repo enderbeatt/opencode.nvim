@@ -127,6 +127,8 @@
         "opencode.ui.keymap",              // mapping engine; command routing injected by entry
         "opencode.ui.completion.*",
         "opencode.ui.context_bar",         // context display bar
+        "opencode.ui.context_breakdown",   // assembled-context inspector
+        "opencode.ui.context_tokens",      // non-content token annotations
         "opencode.ui.reference_picker",    // reference browser
         "opencode.ui.mention",             // @mention UI
         "opencode.ui.file_picker",         // file browser

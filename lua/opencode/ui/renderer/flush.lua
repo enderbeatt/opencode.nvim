@@ -501,6 +501,7 @@ end
 ---@param ctx? RendererCtx
 function M.trigger_on_data_rendered(ctx)
   ctx = ctx or contexts.current()
+  require('opencode.ui.context_tokens').render(ctx)
   if not ctx.markdown_debounce then
     ctx.markdown_debounce = require('opencode.util').debounce(function(generation)
       if ctx.closed or ctx.generation ~= generation then
