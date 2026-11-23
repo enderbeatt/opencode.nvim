@@ -62,7 +62,7 @@ local function find_files_fast(pattern)
       return connection.operations.find_files(
         connection,
         pattern,
-        { directory = state.current_cwd or vim.fn.getcwd() },
+        require('opencode.services.session_directory').current(),
         util.apply_path_map,
         util.apply_reverse_path_map
       )
@@ -173,7 +173,12 @@ M.get_recent_files = Promise.async(function()
   local state = require('opencode.state')
   local connection = assert(state.opencode_server, 'Connection is not ready')
   local result = connection.operations
-    .get_file_status(connection, { directory = state.current_cwd or vim.fn.getcwd() }, util.apply_path_map, util.apply_reverse_path_map)
+    .get_file_status(
+      connection,
+      require('opencode.services.session_directory').current(),
+      util.apply_path_map,
+      util.apply_reverse_path_map
+    )
     :await()
   local recent_files = {}
   if result then

@@ -54,7 +54,7 @@ local function with_active_session(warning, callback)
   end
   local location = session.location
     or state_obj.active_session.location
-    or { directory = state_obj.current_cwd or vim.fn.getcwd() } --[[@as OpencodeLocation]]
+    or require('opencode.services.session_directory').current()
   return callback(state_obj, observation, session, connection, location)
 end
 
@@ -125,6 +125,7 @@ end
 ---@param title string
 function M.actions.open_input_new_session_with_title(title)
   return Promise.async(function(session_title)
+    session_runtime.open({ new_session = true, focus = 'input', start_insert = true }):await()
     local new_session = session_runtime.create_new_session(session_title):await()
     if not new_session then
       vim.notify('Failed to create new session', vim.log.levels.ERROR)
@@ -480,13 +481,17 @@ function M.actions.initialize()
     window_actions.open_input()
     local connection = state_obj.opencode_server --[[@as OpencodeV1Connection]]
     local active_session = state_obj.active_session --[[@as OpencodeSession]]
-    connection.operations.init_session(connection, active_session.id, active_session.location or {
-      directory = state_obj.current_cwd or vim.fn.getcwd(),
-    }, {
-      providerID = providerId,
-      modelID = modelId,
-      messageID = id.ascending('message'),
-    }, util.apply_path_map)
+    connection.operations.init_session(
+      connection,
+      active_session.id,
+      active_session.location or require('opencode.services.session_directory').current(),
+      {
+        providerID = providerId,
+        modelID = modelId,
+        messageID = id.ascending('message'),
+      },
+      util.apply_path_map
+    )
   end)()
 end
 

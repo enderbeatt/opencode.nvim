@@ -45,7 +45,7 @@ M.pick = Promise.async(function(callback)
   local config = require('opencode.config')
   local connection = server_job.ensure_server():await()
   local operations = connection and connection.operations
-  local location = { directory = state.current_cwd or vim.fn.getcwd() }
+  local location = require('opencode.services.session_directory').current()
 
   local get_mcp_servers = Promise.async(function()
     local ok, mcp_list = pcall(function()

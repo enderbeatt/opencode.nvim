@@ -32,7 +32,7 @@ local skill_source = {
       return connection.operations
         .list_skills(
           connection,
-          { directory = state.current_cwd or vim.fn.getcwd() },
+          require('opencode.services.session_directory').current(),
           util.apply_path_map,
           util.apply_reverse_path_map
         )

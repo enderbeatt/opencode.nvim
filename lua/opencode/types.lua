@@ -564,7 +564,7 @@
 ---@class OpenOpts
 ---@field focus? 'input' | 'output'
 ---@field start_insert? boolean
----@field new_session? boolean
+---@field new_session? boolean Replace with a draft at the resolved editor cwd; do not inherit the old binding or lock target
 ---@field draft? boolean Open without resuming a session; the tab stays empty until the first prompt
 ---@field open_action? 'reuse_visible'|'restore_hidden'|'create_fresh'
 

@@ -115,9 +115,10 @@ end)
 --- Apply mode and resolve its associated model from config.
 --- No session guards; callers are responsible for validation.
 ---@param mode string
-local apply_mode = Promise.async(function(mode)
+---@param directory? string
+local apply_mode = Promise.async(function(mode, directory)
   state.model.set_mode(mode)
-  local opencode_config = config_file.get_opencode_config():await() --[[@as OpencodeConfigFile]]
+  local opencode_config = config_file.get_opencode_config(directory):await() --[[@as OpencodeConfigFile]]
 
   local agent_config = opencode_config and opencode_config.agent or {}
   local mode_config = agent_config[mode] or {}
@@ -157,8 +158,9 @@ M.switch_to_mode = Promise.async(function(mode)
   return true
 end)
 
-M.ensure_current_mode = Promise.async(function()
-  local available_agents = config_file.get_opencode_agents():await()
+---@param directory? string New-session defaults may belong to a different Location than the active session.
+M.ensure_current_mode = Promise.async(function(directory)
+  local available_agents = config_file.get_opencode_agents(directory):await()
   if not available_agents or #available_agents == 0 then
     log.notify('No available agents found', vim.log.levels.ERROR)
     return false
@@ -169,13 +171,14 @@ M.ensure_current_mode = Promise.async(function()
   local default_mode = require('opencode.config').default_mode
   local mode = (default_mode and vim.tbl_contains(available_agents, default_mode)) and default_mode
     or available_agents[1]
-  apply_mode(mode):await()
+  apply_mode(mode, directory):await()
   return true
 end)
 
 ---@class InitializeCurrentModelOpts
 ---@field restore_from_messages? boolean Restore model/mode from the most recent session message
 ---@field is_current? fun(): boolean Prevent writes after the requesting session is detached
+---@field directory? string Location for defaults; omitted uses the active session
 
 ---@param opts? InitializeCurrentModelOpts
 ---@return string|nil The current model
@@ -239,7 +242,7 @@ M.initialize_current_model = Promise.async(function(opts)
     return state.current_model
   end
 
-  local cfg = config_file.get_opencode_config():await()
+  local cfg = config_file.get_opencode_config(opts.directory):await()
   if not is_current() then
     return
   end
@@ -249,7 +252,7 @@ M.initialize_current_model = Promise.async(function(opts)
   elseif cfg and cfg.model and cfg.model ~= '' then
     state.model.set_model(cfg.model)
   else
-    local catalog = config_file.get_opencode_providers():await()
+    local catalog = config_file.get_opencode_providers(opts.directory):await()
     if not is_current() then
       return
     end
@@ -265,13 +268,15 @@ M.initialize_current_model = Promise.async(function(opts)
 end)
 
 ---Resolve current choices and missing defaults for a new interactive session.
+---An explicit Location scopes default lookups without rebinding the active session.
 ---Rejects when no primary agent is available or a lookup propagates an error.
----@type fun(): Promise<OpencodeSessionSelection>
-M.resolve_session_selection = Promise.async(function()
-  if not M.ensure_current_mode():await() then
+---@type fun(location?: OpencodeLocation): Promise<OpencodeSessionSelection>
+M.resolve_session_selection = Promise.async(function(location)
+  local directory = location and location.directory
+  if not M.ensure_current_mode(directory):await() then
     error('Cannot resolve session agent')
   end
-  M.initialize_current_model():await()
+  M.initialize_current_model({ directory = directory }):await()
   return { mode = state.current_mode, model = state.current_model, variant = state.current_variant }
 end)
 

@@ -10,6 +10,7 @@ local log = require('opencode.log')
 local agent_model = require('opencode.services.agent_model')
 local session_tabs = require('opencode.state.session_tabs')
 local tab_persistence = require('opencode.services.session_tab_persistence')
+local session_directory = require('opencode.services.session_directory')
 
 local M = {}
 
@@ -190,10 +191,10 @@ function M.setup_subscriptions(subscribe)
 end
 
 local function current_location()
-  return { directory = state.current_cwd or vim.fn.getcwd() }
+  return session_directory.current()
 end
 
-local function session_directory(session_fact)
+local function fact_directory(session_fact)
   return session_fact.location and session_fact.location.directory or session_fact.directory
 end
 
@@ -273,9 +274,9 @@ M.list_sessions_by_scope = Promise.async(function(scope)
   end
   sort_sessions(sessions)
   if scope ~= 'global' and not util.is_git_project() then
-    local cwd = vim.fn.getcwd()
+    local cwd = current_location().directory
     sessions = vim.tbl_filter(function(item)
-      local directory = session_directory(item)
+      local directory = fact_directory(item)
       return type(directory) == 'string' and vim.startswith(cwd, directory)
     end, sessions)
   end
@@ -311,7 +312,7 @@ M.switch_session = Promise.async(function(session_or_id)
     local active_fact = active and active:read().session or nil
     local location = (active_fact and active_fact.location)
       or (state.active_session and state.active_session.location)
-      or current_location()
+      or { directory = state.current_cwd or vim.fn.getcwd() }
     local connection = server_job.ensure_server():await()
     selected_session = connection.operations
       .get_session(connection, session_or_id, location, util.apply_path_map, util.apply_reverse_path_map)
@@ -322,7 +323,17 @@ M.switch_session = Promise.async(function(session_or_id)
   end
 
   state.model.clear()
+  session_tabs.ensure_current()
   state.session.set_active(selected_session)
+  local directory = fact_directory(selected_session)
+  local runtime = session_tabs.current()
+  if directory then
+    state.context.set_current_cwd(directory)
+    if runtime then
+      runtime.bound_directory = directory
+      runtime.bound_editor_cwd = vim.fn.getcwd()
+    end
+  end
   agent_model.ensure_current_mode():await()
 end)
 
@@ -355,12 +366,15 @@ M.is_prompting_allowed = function()
   return allowed
 end
 
-M.check_cwd = function()
+---@param resolved? string Resolved default for the captured editor cwd
+M.check_cwd = function(resolved)
   local runtime = session_tabs.current()
   if config.ui.restore_tabs_on_startup then
     if runtime and runtime.bound_directory then
       runtime.bound_editor_cwd = vim.fn.getcwd()
       state.context.set_current_cwd(runtime.bound_directory)
+    elseif not state.active_session then
+      state.context.set_current_cwd(resolved or session_directory.resolve())
     end
     return
   end
@@ -374,13 +388,14 @@ M.check_cwd = function()
     runtime.bound_directory = nil
     runtime.bound_editor_cwd = nil
   end
-  if state.current_cwd ~= vim.fn.getcwd() then
+  local directory = resolved or session_directory.resolve()
+  if state.current_cwd ~= directory then
     log.debug(
       'CWD changed since last check, resetting session and context',
-      { current_cwd = state.current_cwd, new_cwd = vim.fn.getcwd() }
+      { current_cwd = state.current_cwd, new_cwd = directory }
     )
     local locked = M.is_session_locked(vim.fn.getcwd())
-    state.context.set_current_cwd(vim.fn.getcwd())
+    state.context.set_current_cwd(directory)
     if locked then
       return
     end
@@ -405,10 +420,15 @@ M.open = Promise.async(function(opts)
   opts = opts or { focus = 'input', new_session = false }
   local editor_cwd = vim.fs.normalize(vim.fn.getcwd())
   local existing_tab = session_tabs.current()
+  local binding = not opts.new_session and existing_tab and existing_tab.bound_directory
+  local default_directory = binding or session_directory.resolve(editor_cwd)
   local tabs_initialized = not config.ui.restore_tabs_on_startup or tab_persistence.is_initialized()
   local draft_tab_id = tabs_initialized and existing_tab and not state.active_session and existing_tab.id
 
   session_tabs.ensure_current()
+  if not state.active_session and not session_tabs.current().bound_directory then
+    state.context.set_current_cwd(default_directory)
+  end
   session_tabs.set_context(context.snapshot())
 
   state.ui.set_opening(true)
@@ -416,10 +436,17 @@ M.open = Promise.async(function(opts)
   local created_windows
   local server_ok, server = pcall(function()
     local previous = session_tabs.current()
-    local pinned = state.active_session and M.is_session_locked() and tab_persistence.is_initialized()
+    local pinned = not opts.new_session
+      and state.active_session
+      and (binding or M.is_session_locked())
+      and tab_persistence.is_initialized()
     local restoring
     if not pinned then
-      restoring = tab_persistence.restore(opts.new_session == true, prepare_group_switch)
+      restoring = tab_persistence.restore(
+        opts.new_session == true or opts.draft == true,
+        prepare_group_switch,
+        default_directory
+      )
     end
     if restoring then
       restoring:await()
@@ -430,6 +457,14 @@ M.open = Promise.async(function(opts)
     local switched = session_tabs.current() ~= previous
     if switched then
       context.restore(session_tabs.get_context())
+    end
+    if opts.new_session then
+      -- A binding belongs to the session being resumed, not its replacement.
+      local runtime = session_tabs.current()
+      runtime.bound_directory = nil
+      runtime.bound_editor_cwd = nil
+      state.session.clear_active()
+      state.context.set_current_cwd(default_directory)
     end
     state.ui.set_opening(true)
     local open_action = opts.open_action or state.ui.resolve_open_windows_action()
@@ -460,11 +495,10 @@ M.open = Promise.async(function(opts)
     return Promise.new():reject('Server failed to start')
   end
 
-  M.check_cwd()
+  M.check_cwd(default_directory)
 
   local ok, err = pcall(function()
     if opts.new_session then
-      state.session.clear_active()
       agent_model.ensure_current_mode():await()
     else
       agent_model.ensure_current_mode():await()
@@ -525,12 +559,26 @@ local create_session = Promise.async(function(connection, location, title_or_opt
   end
 end)
 
+---Fresh creation resolves the editor cwd, not the resumed session's binding.
 ---@param title_or_opts? string|boolean|table
 ---@return Promise<OpencodeSession|nil>
 M.create_new_session = Promise.async(function(title_or_opts)
+  local editor_cwd, tab_id = vim.fs.normalize(vim.fn.getcwd()), state.active_session_tab
+  local location = { directory = session_directory.resolve(editor_cwd) }
+  local function is_current()
+    return vim.fs.normalize(vim.fn.getcwd()) == editor_cwd and state.active_session_tab == tab_id
+  end
   local connection = server_job.ensure_server():await()
-  local selected = agent_model.resolve_session_selection():await()
-  return create_session(connection, current_location(), title_or_opts, selected):await()
+  local selected = agent_model.resolve_session_selection(location):await()
+  assert(is_current(), 'Session target changed while resolving creation defaults')
+  local session = create_session(connection, location, title_or_opts, selected):await()
+  if not is_current() then
+    if session then
+      connection.operations.delete_session(connection, session.id, location, util.apply_path_map):await()
+    end
+    error('Session target changed while creating session')
+  end
+  return session
 end)
 
 ---@class OpencodeDetachedSession
@@ -541,11 +589,12 @@ end)
 ---Create and observe a session without activating it or opening the panel.
 ---Rejects on startup or observation failure, or when creation returns no session.
 ---@param title_or_opts? string|boolean|table
+---@param location? OpencodeLocation Explicit owning draft Location; omitted resolves the editor cwd.
 ---@return Promise<OpencodeDetachedSession>
-M.create_detached_session = Promise.async(function(title_or_opts)
+M.create_detached_session = Promise.async(function(title_or_opts, location)
+  location = location or { directory = session_directory.resolve() }
   local connection = server_job.ensure_server():await()
-  local selected = agent_model.resolve_session_selection():await()
-  local location = current_location()
+  local selected = agent_model.resolve_session_selection(location):await()
   local session = create_session(connection, location, title_or_opts, selected):await()
   if not session then
     error('Failed to create detached session')
@@ -590,9 +639,10 @@ end
 ---@param tab_id string
 ---@param entry OpencodeDraftCreation
 ---@param connection OpencodeServer
-local materialize_draft = Promise.async(function(tab_id, entry, connection)
+---@param location OpencodeLocation Captured from the owning draft before any async work
+local materialize_draft = Promise.async(function(tab_id, entry, connection, location)
   local created, detached = pcall(function()
-    return M.create_detached_session():await()
+    return M.create_detached_session(nil, location):await()
   end)
   if not created then
     log.warn('draft session creation failed: %s', tostring(detached))
@@ -687,7 +737,10 @@ M.ensure_session = Promise.async(
       end
       draft_creations[tab_id] = creation
       runtime._draft_release = creation.cancel
-      materialize_draft(tab_id, creation, connection)
+      local location = {
+        directory = runtime.bound_directory or runtime.current_cwd or session_directory.resolve(),
+      }
+      materialize_draft(tab_id, creation, connection, location)
         :and_then(function(detached)
           draft_creations[tab_id] = nil
           local owner = session_tabs.get(tab_id)
@@ -876,6 +929,8 @@ M.open_session_in_tab = Promise.async(function(selected_session, directory)
     runtime.bound_directory = directory
     runtime.bound_editor_cwd = vim.fn.getcwd()
     runtime.current_cwd = directory
+  else
+    runtime.current_cwd = selected_session and fact_directory(selected_session) or session_directory.resolve()
   end
   session_tabs.activate(runtime)
   context.restore(session_tabs.get_context())
@@ -932,7 +987,7 @@ M.open_session = Promise.async(function(opts)
     if not selected_session then
       error('Session not found: ' .. opts.session_id)
     end
-    local selected_directory = session_directory(selected_session)
+    local selected_directory = fact_directory(selected_session)
     if selected_directory and not matches_directory(selected_directory) then
       error('Session belongs to a different directory: ' .. selected_directory)
     end
@@ -941,7 +996,7 @@ M.open_session = Promise.async(function(opts)
       .list_sessions_project(connection, location, util.apply_path_map, util.apply_reverse_path_map)
       :await()
     for _, candidate in ipairs(sort_sessions(sessions)) do
-      local candidate_directory = session_directory(candidate)
+      local candidate_directory = fact_directory(candidate)
       if not candidate.parentID and candidate_directory and matches_directory(candidate_directory) then
         selected_session = candidate
         break
@@ -965,29 +1020,30 @@ end)
 ---@return Promise<OpencodeSession|nil>
 M.open_session_in_tab_by_id = Promise.async(function(session_id)
   local connection = server_job.ensure_server():await()
+  local location = state.active_session and state.active_session.location
+    or { directory = state.current_cwd or vim.fn.getcwd() }
   local selected_session = connection.operations
-    .get_session(connection, session_id, current_location(), util.apply_path_map, util.apply_reverse_path_map)
+    .get_session(connection, session_id, location, util.apply_path_map, util.apply_reverse_path_map)
     :await()
   if not selected_session then
     return nil
   end
-  return M.open_session_in_tab(selected_session):await()
+  return M.open_session_in_tab(selected_session, fact_directory(selected_session)):await()
 end)
 
 ---Open a new session in a logical tab inside the Opencode panel.
+---The new tab resolves its own default directory instead of inheriting the previous binding.
 ---@param title? string Named tabs create the session up front; untitled ones stay empty until the first prompt.
 ---@return Promise<OpencodeSession|nil>
 M.open_session_tab = Promise.async(function(title)
-  local runtime = session_tabs.current()
-  local directory = runtime and runtime.bound_directory
   if not title then
-    return M.open_session_in_tab(nil, directory):await()
+    return M.open_session_in_tab(nil):await()
   end
   local new_session = M.create_new_session(title):await()
   if not new_session then
     return nil
   end
-  return M.open_session_in_tab(new_session, directory):await()
+  return M.open_session_in_tab(new_session):await()
 end)
 
 ---Switch to a logical tab inside the Opencode panel.
@@ -1322,10 +1378,11 @@ M.handle_directory_change = Promise.async(function(cwd)
     return
   end
 
+  local directory = session_directory.resolve(cwd)
   if config.ui.restore_tabs_on_startup then
     local visible = state.ui.is_visible() or group_panel_visible
     local previous = session_tabs.current()
-    local restoring = tab_persistence.restore(false, prepare_group_switch, cwd)
+    local restoring = tab_persistence.restore(false, prepare_group_switch, directory)
     if restoring then
       restoring:await()
     end
@@ -1350,7 +1407,7 @@ M.handle_directory_change = Promise.async(function(cwd)
       end
     end
     if current and not current.bound_directory then
-      state.context.set_current_cwd(current.current_cwd or cwd)
+      state.context.set_current_cwd(current.current_cwd or directory)
     end
     return
   end
@@ -1358,11 +1415,18 @@ M.handle_directory_change = Promise.async(function(cwd)
   vim.notify('Loading last session for new working dir [' .. cwd .. ']', vim.log.levels.INFO)
 
   local runtime = session_tabs.current()
+  if
+    directory ~= vim.fs.normalize(cwd)
+    and not (runtime and runtime.bound_directory)
+    and state.current_cwd == directory
+  then
+    return
+  end
   if runtime then
     runtime.bound_directory = nil
     runtime.bound_editor_cwd = nil
   end
-  state.context.set_current_cwd(cwd)
+  state.context.set_current_cwd(directory)
   state.session.clear_active()
   context.unload_attachments()
 

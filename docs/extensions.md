@@ -283,6 +283,14 @@ The example only matches that exact directory, not its subdirectories. The
 guard only controls what Neovim sends; it does not limit what the agent can
 read. Use OpenCode permissions for that.
 
+## Resolve the default session directory
+
+One exact-pattern `User OpencodeResolveDirectory` handler can redirect default project/config/history lookup and session creation without changing Neovim's cwd. `ev.data.directory` is the effective editor cwd; return an existing target directory by calling `ev.data.set_directory(path)` exactly once, synchronously. Relative targets resolve against the captured cwd. Reopening an existing session preserves its Location and lock; fresh-session actions resolve the editor cwd again rather than inheriting that binding. An explicitly supplied `open_session` directory still takes precedence for that call.
+
+- Neovim copies event data and reports callback exceptions without propagating them to the emitter. Assigning `ev.data.directory` does not work; incomplete/duplicate completion or an invalid target aborts instead of falling back. With no registered handler, routing is unchanged.
+- Resolution is cached by editor cwd and resolver registration; re-register the handler to invalidate it. Editor directories resolving to the same target share a persisted tab/history group.
+- This changes automatic discovery, not filesystem permissions or old session history. See `lua/opencode/services/session_directory.lua` for the resolver contract.
+
 ## Server events as User autocmds
 
 Forwarded server events use the pattern `OpencodeEvent:<event.type>`. The

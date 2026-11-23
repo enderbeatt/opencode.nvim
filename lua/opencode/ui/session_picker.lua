@@ -317,7 +317,8 @@ function M.pick(sessions, callback, opts)
         end
 
         for _, session in ipairs(sessions) do
-          session_runtime.open_session_in_tab(session):await()
+          local location = session_location(session)
+          session_runtime.open_session_in_tab(session, location and location.directory):await()
           Promise.delay(0):await()
         end
       end),

@@ -2,17 +2,21 @@ local Promise = require('opencode.promise')
 local sha1 = require('opencode.sha1')
 local util = require('opencode.util')
 local server_job = require('opencode.server_job')
+local session_directory = require('opencode.services.session_directory')
 local M = {
   config_promise = nil,
   project_promise = nil,
   providers_promise = nil,
 }
 local cache_connection
+local cache_directory
 
 local function sync_cache_connection()
   local connection = require('opencode.state').opencode_server
-  if connection ~= cache_connection then
+  local directory = session_directory.current().directory
+  if connection ~= cache_connection or directory ~= cache_directory then
     cache_connection = connection
+    cache_directory = directory
     M.config_promise = nil
     M.project_promise = nil
     M.providers_promise = nil
@@ -21,7 +25,7 @@ local function sync_cache_connection()
 end
 
 local resource = Promise.async(function(name, directory)
-  local state = require('opencode.state')
+  local location = directory and { directory = directory } or session_directory.current()
   local connection = server_job.ensure_server():await()
   sync_cache_connection()
   local operation = connection and connection.operations and connection.operations[name]
@@ -30,14 +34,17 @@ local resource = Promise.async(function(name, directory)
   end
   return operation(
     connection,
-    { directory = directory or state.current_cwd or vim.fn.getcwd() },
+    location,
     util.apply_path_map,
     util.apply_reverse_path_map
   )
 end)
 
----@type fun(): Promise<OpencodeConfigFile|nil>
-M.get_opencode_config = Promise.async(function()
+---@type fun(directory?: string): Promise<OpencodeConfigFile|nil>
+M.get_opencode_config = Promise.async(function(directory)
+  if directory then
+    return resource('get_config', directory):await()
+  end
   sync_cache_connection()
   if not M.config_promise then
     M.config_promise = Promise.retry(function()
@@ -85,7 +92,7 @@ end)
 ---Can be overridden via config.snapshot_path (base path, project_id and worktree_hash are appended)
 ---@type fun(directory?: string): Promise<string>
 M.get_workspace_snapshot_path = Promise.async(function(directory)
-  local cwd = directory or vim.fn.getcwd()
+  local cwd = directory or session_directory.current().directory
   local project = M.get_opencode_project(cwd):await() --[[@as OpencodeProject|nil]]
   if not project then
     return ''
@@ -106,8 +113,12 @@ M.get_workspace_snapshot_path = Promise.async(function(directory)
   return vim.fs.normalize(path)
 end)
 
+---@param directory? string
 ---@return Promise<OpencodeProvidersResponse|nil>
-function M.get_opencode_providers()
+function M.get_opencode_providers(directory)
+  if directory then
+    return resource('get_model_catalog', directory)
+  end
   sync_cache_connection()
   if not M.providers_promise then
     M.providers_promise = resource('get_model_catalog')
@@ -152,11 +163,11 @@ M.get_model_info = function(provider, model)
   return normalized
 end
 
----@type fun(): Promise<string[]>
-M.get_opencode_agents = Promise.async(function()
+---@type fun(directory?: string): Promise<string[]>
+M.get_opencode_agents = Promise.async(function(directory)
   local empty_agents = {}
   return Promise.retry(function()
-    return resource('list_primary_agents'):and_then(function(agents)
+    return resource('list_primary_agents', directory):and_then(function(agents)
       if agents and #agents > 0 then
         return agents
       end

@@ -5,6 +5,7 @@ local Promise = require('opencode.promise')
 local util = require('opencode.util')
 local log = require('opencode.log')
 local v = require('opencode.shape')
+local session_directory = require('opencode.services.session_directory')
 
 local M = {}
 ---@class OpencodeTabGroup
@@ -23,6 +24,8 @@ local owner
 local generation = 0
 ---@type string|nil
 local requested_cwd
+---@type string|nil
+local requested_editor_cwd
 ---@type string|nil
 local requested_server
 ---@type Promise<nil>|nil
@@ -314,21 +317,28 @@ function M.is_initialized()
   return owner ~= nil
 end
 
----Resolve the editor project, switch its runtime group, then restore its durable layout once.
+---Resolve the default project, switch its runtime group, then restore its durable layout once.
 ---Concurrent opens for the same cwd/server share a request. Newer requests win.
 ---Never rejects: failures are logged, snapshots stay intact, and the next open retries.
 ---@param background boolean Explicit new-session opens keep the current tab and append saved tabs behind it.
 ---@param before_switch? fun() Called before parking outgoing runtime state
----@param directory? string Editor cwd, never a tab's bound directory
+---@param directory? string Resolved default directory, never a tab's explicit binding
 ---@return Promise<nil>|nil
 function M.restore(background, before_switch, directory)
   if not config.ui.restore_tabs_on_startup then
     log.debug('restore skip: restore_tabs_on_startup is off')
     return nil
   end
-  local cwd = vim.fs.normalize(directory or vim.fn.getcwd())
+  local cwd = directory or session_directory.resolve()
+  local editor_cwd = vim.fs.normalize(vim.fn.getcwd())
   local server = server_identity()
-  if requested_cwd == cwd and requested_server == server and pending_restore and not pending_restore:is_resolved() then
+  if
+    requested_cwd == cwd
+    and requested_editor_cwd == editor_cwd
+    and requested_server == server
+    and pending_restore
+    and not pending_restore:is_resolved()
+  then
     log.debug('restore reuse: pending request', { cwd = cwd })
     return pending_restore
   end
@@ -337,6 +347,7 @@ function M.restore(background, before_switch, directory)
     return nil
   end
   requested_cwd = cwd
+  requested_editor_cwd = editor_cwd
   requested_server = server
   generation = generation + 1
   local request = generation
@@ -356,7 +367,7 @@ function M.restore(background, before_switch, directory)
     if identity == '' or identity == 'global' then
       identity = 'directory:' .. cwd
     end
-    if request ~= generation then
+    if request ~= generation or vim.fs.normalize(vim.fn.getcwd()) ~= editor_cwd then
       return
     end
     local key = M.path(identity, server)
@@ -402,8 +413,8 @@ function M.restore(background, before_switch, directory)
     end
     group.restoring = true
     group.restore_generation = request
-    restore_snapshot(snapshot, current[1], cwd, background, function()
-      return owner == group and request == generation
+    restore_snapshot(snapshot, current[1], editor_cwd, background, function()
+      return owner == group and request == generation and vim.fs.normalize(vim.fn.getcwd()) == editor_cwd
     end):await()
     if group.restore_generation == request then
       group.restoring = false
@@ -486,6 +497,7 @@ function M.setup()
   owner = nil
   generation = generation + 1
   requested_cwd = nil
+  requested_editor_cwd = nil
   requested_server = nil
   pending_restore = nil
   replaying_restore = false
